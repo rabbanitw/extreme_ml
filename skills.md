@@ -15,6 +15,16 @@
 - 19.3% of labels (25,253) appear only once (singletons)
 - Distribution follows a heavy-tail / power-law shape — a small number of labels dominate while the vast majority are extremely rare
 
+### Vocabulary (bow/Xf.txt)
+- One token per line, line number = feature ID (0-indexed)
+- 40,000 tokens total, WordPiece/BERT-style (includes ##-prefixed subwords, [PAD], [UNK], etc.)
+- Feature IDs in train.txt/test.txt map directly to line numbers in Xf.txt
+
+### BoW -> Token Conversion
+- Each sample's features are `feat_id:tfidf_value` pairs — to recover tokens, take the feat_id and look up the corresponding line in Xf.txt
+- The tfidf values are not needed for the token string, only the feat_id
+- Tokens are subword pieces (not full words), so the output reads like fragmented text — this is expected
+
 ### Plotting Notes
 - Log-scale on the y-axis is essential to visualize the heavy tail — linear scale compresses the tail into an invisible sliver
 - `matplotlib.use('Agg')` is needed in headless/server environments (no display)
