@@ -1,0 +1,21 @@
+# Skills & Learnings
+
+## LF-AmazonTitles-131K Dataset
+
+### Data Format (bow/train.txt)
+- First line is a header: `num_samples num_features num_labels` (space-separated)
+- Each subsequent line: `label1,label2,... feat_id:value feat_id:value ...`
+  - Labels are comma-separated integers **before** the first space
+  - Features are space-separated `id:value` pairs after the labels
+
+### Label Distribution Stats
+- 131,073 total labels, 294,805 training samples
+- Max label frequency: 1,553 | Median: 3 | Min: 1
+- 70.7% of labels (92,692) have frequency <= 5
+- 19.3% of labels (25,253) appear only once (singletons)
+- Distribution follows a heavy-tail / power-law shape — a small number of labels dominate while the vast majority are extremely rare
+
+### Plotting Notes
+- Log-scale on the y-axis is essential to visualize the heavy tail — linear scale compresses the tail into an invisible sliver
+- `matplotlib.use('Agg')` is needed in headless/server environments (no display)
+- Using `width=1.0` with `edgecolor='none'` in `ax.bar()` gives a clean filled-area look for 131K bars rather than a jagged mess of thin lines
