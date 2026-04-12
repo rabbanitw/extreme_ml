@@ -28,6 +28,12 @@
 ### Repo Gotcha
 - `data/.gitignore` blocks `*.txt`, `*.npy`, `*.json.gz` — generated output files in data/ need `git add -f` to track
 
+### Training Notes
+- BCEWithLogitsLoss over 131K outputs on CPU is prohibitively slow — each epoch takes minutes
+- Softmax (CrossEntropyLoss) is more efficient: for multi-label samples, expand each positive label into its own CE term
+- The 128→131K output layer dominates compute; GPU (A100) is necessary for 1000 epochs
+- Store labels as lists, not dense/sparse matrices — avoids materializing (B, 131K) target tensors
+
 ### Plotting Notes
 - Log-scale on the y-axis is essential to visualize the heavy tail — linear scale compresses the tail into an invisible sliver
 - `matplotlib.use('Agg')` is needed in headless/server environments (no display)
