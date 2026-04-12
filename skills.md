@@ -25,6 +25,9 @@
 - The tfidf values are not needed for the token string, only the feat_id
 - Tokens are subword pieces (not full words), so the output reads like fragmented text — this is expected
 
+### Repo Gotcha
+- `data/.gitignore` blocks `*.txt`, `*.npy`, `*.json.gz` — generated output files in data/ need `git add -f` to track
+
 ### Plotting Notes
 - Log-scale on the y-axis is essential to visualize the heavy tail — linear scale compresses the tail into an invisible sliver
 - `matplotlib.use('Agg')` is needed in headless/server environments (no display)
