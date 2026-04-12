@@ -1,0 +1,4 @@
+# Large dataset files — download via setup script
+*.txt
+*.npy
+*.json.gz
