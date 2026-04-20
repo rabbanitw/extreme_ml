@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.pyc
+
+# Runtime artifacts
+*.pid
+*.log
+
+# Derived / in-progress data
+idf.npy
+synthetic_samples.jsonl
+synthetic_bow.pt

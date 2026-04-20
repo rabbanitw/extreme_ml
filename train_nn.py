@@ -6,10 +6,11 @@ Architecture: input(40000) -> hidden(128) -> output(131073) + softmax
 Reference: Yen et al., 2018
 """
 
+import argparse
 import torch
 import torch.nn as nn
 import numpy as np
-from scipy.sparse import lil_matrix, csr_matrix
+from scipy.sparse import lil_matrix, csr_matrix, coo_matrix, vstack as sparse_vstack
 from collections import Counter
 import time
 import gzip
@@ -23,10 +24,10 @@ sys.stdout = open(sys.stdout.fileno(), mode='w', buffering=1)
 DATA_DIR = "data/LF-AmazonTitles-131K/bow"
 N_FEATURES = 40000
 N_LABELS = 131073
-HIDDEN = 128
+HIDDEN = 256
 BATCH_SIZE = 256
-N_ROUNDS = 1000
-EVAL_ROUNDS = [10, 50, 100, 200, 400, 600, 800, 1000]
+N_ROUNDS = 600
+EVAL_ROUNDS = [10, 50, 100, 200, 400, 600]
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -52,6 +53,24 @@ def load_data(filepath):
 
     print(f"  Loaded {n_samples} samples from {filepath}")
     return csr_matrix(X), label_lists
+
+
+def load_synthetic(path):
+    """Load gen_synthetic.py → text_to_bow.py output (.pt) and return (X_csr, label_lists).
+
+    Expects {'bow': torch.sparse_coo_tensor (N, N_FEATURES),
+             'labels': torch.sparse_coo_tensor (N, N_LABELS) one-hot [unused here],
+             'meta':  list of dicts with 'label_id'}.
+    Each synthetic row becomes a single-label sample whose label is meta[i]['label_id'].
+    """
+    d = torch.load(path, weights_only=False)
+    bow, meta = d['bow'].coalesce(), d['meta']
+    idx = bow.indices().numpy()
+    vals = bow.values().numpy()
+    X = coo_matrix((vals, (idx[0], idx[1])),
+                   shape=(bow.size(0), N_FEATURES), dtype=np.float32).tocsr()
+    labels = [[m['label_id']] for m in meta]
+    return X, labels
 
 
 # ─── Model ───
@@ -111,13 +130,32 @@ def evaluate(model, X_test, label_lists):
 
 # ─── Main ───
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--synthetic-pt", action="append", default=[],
+                    help="Path to synthetic .pt bundle from text_to_bow.py --from-jsonl. "
+                         "Repeatable. Rows are appended to the training set; each row gets "
+                         "a single-label target from meta[i]['label_id'].")
+    args = ap.parse_args()
+
     print(f"Device: {DEVICE}")
     print("Loading training data...")
     X_train, train_labels = load_data(f"{DATA_DIR}/train.txt")
     print("Loading test data...")
     X_test, test_labels = load_data(f"{DATA_DIR}/test.txt")
 
-    # Count training label frequencies
+    n_real = X_train.shape[0]
+    for p in args.synthetic_pt:
+        print(f"Merging synthetic bundle: {p}")
+        X_syn, labels_syn = load_synthetic(p)
+        print(f"  +{X_syn.shape[0]} rows  nnz={X_syn.nnz}  "
+              f"distinct labels={len({l[0] for l in labels_syn})}")
+        X_train = sparse_vstack([X_train, X_syn]).tocsr()
+        train_labels.extend(labels_syn)
+    if args.synthetic_pt:
+        print(f"Training-set size: {n_real} real + {X_train.shape[0] - n_real} synthetic "
+              f"= {X_train.shape[0]} rows")
+
+    # Count training label frequencies (includes synthetic)
     train_label_freq = Counter()
     for labels in train_labels:
         for l in labels:
