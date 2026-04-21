@@ -18,26 +18,17 @@ DATASETS = {
         'n_features': 40000,
         'n_labels': 131073,
         'display_name': 'LF-AmazonTitles-131K',
-        # Domain language used by gen_synthetic*.py prompts. If a dataset's
-        # item-vs-label semantics differ from Amazon product recommendation,
-        # the LM prompts need to be rewritten — these strings are only a
-        # partial fix.
-        'domain': {
-            'item': 'Amazon product',
-            'label_relation': 'co-purchased with',
-            'label_kind': 'other Amazon products',
-        },
+        # Module from which gen_synthetic*.py imports build_plan_prompt,
+        # build_gen_prompt, build_direct_gen_prompt. Lets each dataset carry
+        # domain-specific prompts without branching inside the main loop.
+        'prompt_module': 'prompts_amazon',
     },
     'eurlex-4.3k': {
         'data_dir': Path('data/EURLex-4.3K'),
         'n_features': 30522,
         'n_labels': 4271,
         'display_name': 'EURLex-4.3K',
-        'domain': {
-            'item': 'EU legal document',
-            'label_relation': 'annotated with',
-            'label_kind': 'EUROVOC concepts',
-        },
+        'prompt_module': 'prompts_eurlex',
     },
 }
 

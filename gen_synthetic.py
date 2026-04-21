@@ -3,10 +3,16 @@ Generate synthetic training samples for a rare label using Qwen3.5.
 
 Two-step flow:
   1. PLAN  — given the target label, its existing samples, and the *reverse
-             neighborhood* (other products that share co-labels with our samples),
-             the model proposes N distinct product categories to augment with.
+             neighborhood* (other training samples that share a co-label with
+             our samples), the model proposes N distinct categories to augment
+             with.
   2. GENERATE — for each proposed category, the model writes a full synthetic
              sample (title + content) with that category pinned into the prompt.
+
+Domain-specific prompt wording (Amazon product recommendation vs EU legal
+documents) lives in prompts_amazon.py / prompts_eurlex.py, selected via
+dataset_config['prompt_module']. The build_plan_prompt / build_gen_prompt /
+build_direct_gen_prompt dispatchers in this file delegate to that module.
 
 Requires: pip install --user transformers accelerate huggingface_hub jinja2
 First run downloads ~18 GB for Qwen3.5-9B. Run from the repo root.
@@ -14,6 +20,7 @@ First run downloads ~18 GB for Qwen3.5-9B. Run from the repo root.
 
 import argparse
 import gzip
+import importlib
 import json
 import re
 from collections import Counter, defaultdict
@@ -32,20 +39,37 @@ VOCAB_FILE = DATA / "bow" / "Xf.txt"
 TRN_FILE = DATA / "raw" / "trn.json.gz"
 LBL_FILE = DATA / "raw" / "lbl.json.gz"
 
+# Prompt module is dataset-specific (Amazon vs EU-legal phrasing). build_*
+# wrappers below dispatch into this module so `from gen_synthetic import
+# build_plan_prompt` stays valid across dataset switches.
+_prompts = importlib.import_module(_default_cfg['prompt_module'])
+
 DEFAULT_MODEL_ID = "Qwen/Qwen3.5-9B"
 NEIGHBORHOOD_CAP = 15
 
 
 def _apply_dataset(name):
-    """Switch module-level paths to a named dataset. Called from main() or from
-    gen_synthetic_vllm.main() before load_resources() runs."""
-    global DATA, VOCAB_FILE, TRN_FILE, LBL_FILE
+    """Switch module-level paths + prompt module to a named dataset. Called from
+    main() or from gen_synthetic_vllm.main() before load_resources() runs."""
+    global DATA, VOCAB_FILE, TRN_FILE, LBL_FILE, _prompts
     cfg = dataset_config.get(name)
     DATA = cfg['data_dir']
     VOCAB_FILE = DATA / "bow" / "Xf.txt"
     TRN_FILE = DATA / "raw" / "trn.json.gz"
     LBL_FILE = DATA / "raw" / "lbl.json.gz"
+    _prompts = importlib.import_module(cfg['prompt_module'])
     return cfg
+
+
+# Thin dispatch wrappers — delegate to the currently active prompt module.
+def build_plan_prompt(*args, **kwargs):
+    return _prompts.build_plan_prompt(*args, **kwargs)
+
+def build_gen_prompt(*args, **kwargs):
+    return _prompts.build_gen_prompt(*args, **kwargs)
+
+def build_direct_gen_prompt(*args, **kwargs):
+    return _prompts.build_direct_gen_prompt(*args, **kwargs)
 
 
 def load_resources():
@@ -101,49 +125,6 @@ def collect_neighborhood(target_samples, label_to_samples, label_titles, cap=NEI
     return out
 
 
-def build_plan_prompt(label_title, existing, neighborhood, label_titles, n_categories):
-    exist_lines = []
-    for i, s in enumerate(existing, 1):
-        others = [label_titles[l] for l in s['other_labels']][:3]
-        exist_lines.append(
-            f"{i}. {s['title']}"
-            + (f"\n   Co-labels: {others}" if others else "")
-        )
-    existing_str = "\n".join(exist_lines)
-
-    if neighborhood:
-        nb_str = "\n".join(
-            f"- {n['title']}  (via co-label: {n['via_co_label']!r})"
-            for n in neighborhood
-        )
-    else:
-        nb_str = "(none — existing samples have no other co-labels)"
-
-    return f"""You are planning data augmentation for an Amazon product-recommendation model. Each training sample is an Amazon product; its labels are OTHER Amazon products that customers co-purchase with it.
-
-TARGET LABEL:
-"{label_title}"
-
-EXISTING TRAINING SAMPLES (already map to this label):
-{existing_str}
-
-NEIGHBORHOOD — titles of other training samples that share a co-label with our existing samples. These are products customers also buy in this corner of the catalog, and they hint at the space of realistic co-purchases:
-{nb_str}
-
-Your task: propose {n_categories} distinct Amazon product CATEGORIES for synthetic samples that would plausibly be co-purchased with the target label, BUT whose categories are different from every existing sample above. Use the neighborhood to ground your intuition about what's actually bought here.
-
-Rules:
-- Each category must be a real Amazon product type (e.g. "vinyl LP album", "poetry book", "memoir", "concert film DVD", "band t-shirt", "cookbook", "action figure").
-- No two categories should be the same.
-- Do NOT propose a category that matches any existing sample above.
-
-Output EXACTLY {n_categories} lines, in this format, nothing else:
-1. <category name> — <one-sentence rationale>
-2. <category name> — <one-sentence rationale>
-...
-"""
-
-
 def parse_plan(text, n_expected):
     """Parse numbered 'N. category — rationale' lines.
 
@@ -169,97 +150,6 @@ def parse_plan(text, n_expected):
                 cat, _, rat = body.rpartition(" - ")
         out.append({'category': cat.strip().strip('"'), 'rationale': rat.strip()})
     return out[:n_expected]
-
-
-def build_gen_prompt(label_title, existing, label_titles, categories):
-    """Build a single prompt that asks for one sample per category in one output."""
-    blocks = []
-    for i, s in enumerate(existing, 1):
-        content = s['content'].replace('\t', ' ')
-        if len(content) > 900:
-            content = content[:900] + " [truncated]"
-        others = [label_titles[l] for l in s['other_labels']][:3]
-        other_str = f"\nOther labels on this sample: {others}" if others else ""
-        blocks.append(f"--- Existing sample {i} ---\nTitle: {s['title']}\nContent: {content}{other_str}")
-    existing_str = "\n\n".join(blocks)
-
-    cat_lines = "\n".join(
-        f"  {i}. Category: {c['category']}\n     Rationale: {c['rationale']}"
-        for i, c in enumerate(categories, 1)
-    )
-    n = len(categories)
-    format_block = "\n\n".join(
-        f"### SAMPLE {i}\nCATEGORY: {c['category']}\nTITLE: <product title, one line>\nCONTENT: <100-200 word product description>"
-        for i, c in enumerate(categories, 1)
-    )
-
-    return f"""You are writing {n} synthetic training samples for an Amazon product-recommendation model, one per category.
-
-TARGET LABEL (every synthetic sample must plausibly be co-purchased with this product):
-"{label_title}"
-
-EXISTING SAMPLES already mapping to this label (do NOT paraphrase any of them):
-{existing_str}
-
-THE {n} PINNED CATEGORIES (one sample each — each sample MUST be a product of its pinned category):
-{cat_lines}
-
-For EACH category, write a plausible Amazon product listing in that category. Use natural, conventional English in the voice of a real Amazon product description.
-
-Output EXACTLY this format ({n} blocks, nothing else before, between, or after):
-
-{format_block}
-"""
-
-
-def build_direct_gen_prompt(label_title, existing, neighborhood, label_titles, n):
-    """Single-call, no-plan: ask the model to pick its own categories and write n samples.
-
-    Used when n is small enough that the plan step is not worth its cost.
-    Output format matches build_gen_prompt so parse_samples works unchanged.
-    """
-    blocks = []
-    for i, s in enumerate(existing, 1):
-        content = s['content'].replace('\t', ' ')
-        if len(content) > 900:
-            content = content[:900] + " [truncated]"
-        others = [label_titles[l] for l in s['other_labels']][:3]
-        other_str = f"\nOther labels on this sample: {others}" if others else ""
-        blocks.append(f"--- Existing sample {i} ---\nTitle: {s['title']}\nContent: {content}{other_str}")
-    existing_str = "\n\n".join(blocks)
-
-    if neighborhood:
-        nb_str = "\n".join(
-            f"- {x['title']}  (via co-label: {x['via_co_label']!r})"
-            for x in neighborhood
-        )
-    else:
-        nb_str = "(none — existing samples have no other co-labels)"
-
-    plural = "s" if n > 1 else ""
-    distinct_clause = f"{n} DISTINCT product categories (no two alike)" if n > 1 else "1 product category"
-    format_block = "\n\n".join(
-        f"### SAMPLE {i}\nCATEGORY: <your chosen product category>\nTITLE: <product title, one line>\nCONTENT: <100-200 word product description>"
-        for i in range(1, n + 1)
-    )
-
-    return f"""You are writing {n} synthetic training sample{plural} for an Amazon product-recommendation model. Each sample is a product that would plausibly be co-purchased with the TARGET LABEL but belongs to a DIFFERENT product category than any existing sample.
-
-TARGET LABEL:
-"{label_title}"
-
-EXISTING SAMPLES already mapping to this label (do NOT paraphrase any of them; your samples must be in categories different from these):
-{existing_str}
-
-NEIGHBORHOOD — titles of other products that share a co-label with the existing samples. Use these to ground your intuition about what is realistically co-purchased here:
-{nb_str}
-
-Pick {distinct_clause} that would plausibly be co-purchased with the target. For each, write a plausible Amazon product listing in that category using natural, conventional English.
-
-Output EXACTLY this format ({n} block{plural}, nothing else before, between, or after):
-
-{format_block}
-"""
 
 
 def parse_samples(text, n_expected):
