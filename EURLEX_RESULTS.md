@@ -90,14 +90,52 @@ unchanged from the published 6,000-doc split.
   ~6 pp attributable to architecture (transformer vs FC) and features (raw
   text with context vs BoW counts).
 
-## Next — LLM zero-shot classifier (planned)
+## Stage 5 — LLM zero-shot classifier (completed)
 
-Skip further FC tuning. Try an LLM-as-classifier baseline:
-- Smaller Qwen (e.g. Qwen3.5-4B) via vLLM with prefix caching
-- Prompt = raw doc text + list of all 4,271 EUROVOC label titles +
-  "pick top 5 most relevant, output structured"
-- Structured output (e.g. numbered label IDs, strict format) parsed
-  deterministically against the title→ID map
-- Eval: same P@1 / P@5 convention as `train_nn.py`
-- Purpose: set a ceiling on "no fine-tuning, just reading" — and time it
-  against the FC baseline's effectively zero inference cost.
+Implementation: `llm_classify.py` (pure LLM on all 4,271 labels) and
+`llm_classify_retrieve.py` (bge-small retrieve → LLM rerank). Output
+format `"N: <concept name>"` parsed against the title→ID map with exact +
+case/punct-normalized fallback. `enable_thinking=False` on the chat template
+(Qwen reasoning variants otherwise burn the token budget on chain-of-thought
+before emitting any answer).
+
+### Results on the first N test docs
+
+| Model | N | P@1 | P@5 | Parse fail | Per-doc |
+|---|---|---|---|---|---|
+| Qwen3.5-9B (bf16) | 10 | 60% | 90% | 0 | 317 ms |
+| Qwen3-32B-AWQ (base) | 50 | 42% | 70% | 1 | 529 ms |
+| Qwen2.5-32B-Instruct-AWQ | 50 | **50%** | **70%** | **0** | 466 ms |
+| Retrieve-then-rerank (bge-small → Qwen3.5-9B, top-50) | 10 | 50% | 50% | 0 | 401 ms |
+
+**FC-on-BoW reference: P@1 = 85.82%, P@5 = 98.75%** (full 6K test set).
+
+### Observations
+
+- Zero-shot LLM ceiling on this task: ~50 % P@1, ~70 % P@5 with a strong
+  32B instruct-tuned model. Trained FC-on-BoW wins by ~36 pp P@1.
+- **Qwen3-base vs Qwen2.5-Instruct**: Instruct tuning is worth +8 pp P@1
+  and eliminates parse failures. Base models hallucinate off-list labels
+  ("animal by-product" vs real "agricultural by-product", "Directive (EU)").
+- **Prefix caching dominates the all-labels prompt**: the shared 18-20 K
+  token label list prefill-caches once, so per-doc cost is ~300-500 ms.
+  Without caching this would be impractical.
+- **Retrieve-then-rerank (bge-small) hurts** — at top-50 only 6/10 docs have
+  any gold label in the candidate set, so recall caps the ceiling at ~60 %.
+  bge-small embeddings don't match EURLex legal prose to short EUROVOC term
+  titles well; a legal-domain embedder or larger top-K would help.
+- **Reasoning models need `enable_thinking=False`** — otherwise Qwen3.x
+  emits a long chain-of-thought that exhausts max_tokens before any
+  structured answer appears (10/10 parse fail until we disabled it).
+- **n=10 is noisy**: Qwen3.5-9B looked best at 60/90 on 10 docs, but we
+  couldn't rerun it on 50 (disk churn); the 32B instruct at n=50 is the
+  most reliable reading.
+
+### Conclusion
+
+Trained FC-on-BoW is a much better operating point for this dataset at
+inference time — sub-millisecond per doc vs ~500 ms for LLM zero-shot, and
+~36 pp higher P@1. LLM zero-shot would need either (a) LEGAL-BERT-style
+domain-specific embeddings for retrieve-rerank, (b) Qwen fine-tuning on
+EURLex, or (c) a much smaller label space before it becomes competitive
+here.
