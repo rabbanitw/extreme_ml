@@ -5,6 +5,7 @@ __pycache__/
 # Runtime artifacts
 *.pid
 *.log
+gen.log.*
 
 # Derived / in-progress data
 idf.npy
