@@ -24,10 +24,10 @@ sys.stdout = open(sys.stdout.fileno(), mode='w', buffering=1)
 DATA_DIR = "data/LF-AmazonTitles-131K/bow"
 N_FEATURES = 40000
 N_LABELS = 131073
-HIDDEN = 256
+HIDDEN = 256            # default, overridable via --hidden
 BATCH_SIZE = 256
-N_ROUNDS = 600
-EVAL_ROUNDS = [10, 50, 100, 200, 400, 600]
+N_ROUNDS = 600          # default, overridable via --rounds
+EVAL_ROUNDS = [10, 50, 100, 200, 400, 600]  # default, overridable via --eval-every
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -75,24 +75,32 @@ def load_synthetic(path):
 
 # ─── Model ───
 class XMLFC(nn.Module):
-    def __init__(self):
+    def __init__(self, hidden=HIDDEN, input_dim=N_FEATURES):
         super().__init__()
-        self.fc1 = nn.Linear(N_FEATURES, HIDDEN)
+        self.fc1 = nn.Linear(input_dim, hidden)
         self.relu = nn.ReLU()
-        self.fc2 = nn.Linear(HIDDEN, N_LABELS)
+        self.fc2 = nn.Linear(hidden, N_LABELS)
 
     def forward(self, x):
         return self.fc2(self.relu(self.fc1(x)))
 
 
 # ─── Batch generator ───
-def batch_iter(X_csr, label_lists, batch_size, shuffle=True):
-    n = X_csr.shape[0]
+def batch_iter(X, label_lists, batch_size, shuffle=True):
+    """Handles both scipy CSR (BoW) and torch/np dense (Qwen features) inputs."""
+    n = X.shape[0]
     idx = np.random.permutation(n) if shuffle else np.arange(n)
+    is_dense = isinstance(X, (torch.Tensor, np.ndarray))
     for start in range(0, n, batch_size):
         end = min(start + batch_size, n)
         batch_idx = idx[start:end]
-        xb = torch.from_numpy(X_csr[batch_idx].toarray()).to(DEVICE)
+        if is_dense:
+            rows = X[batch_idx]
+            if isinstance(rows, np.ndarray):
+                rows = torch.from_numpy(rows)
+            xb = rows.to(DEVICE, dtype=torch.float32)
+        else:
+            xb = torch.from_numpy(X[batch_idx].toarray()).to(DEVICE)
         # For softmax: expand multi-label samples into multiple (x, label) pairs
         batch_labels = [label_lists[j] for j in batch_idx]
         yield xb, batch_labels
@@ -135,25 +143,57 @@ def main():
                     help="Path to synthetic .pt bundle from text_to_bow.py --from-jsonl. "
                          "Repeatable. Rows are appended to the training set; each row gets "
                          "a single-label target from meta[i]['label_id'].")
+    ap.add_argument("--features-pt", type=str, default=None,
+                    help="Load dense features from this .pt (e.g. qwen_features.pt). "
+                         "Replaces BoW loading entirely. Incompatible with --synthetic-pt.")
+    ap.add_argument("--hidden", type=int, default=HIDDEN,
+                    help=f"Hidden-layer width. Default {HIDDEN}.")
+    ap.add_argument("--rounds", type=int, default=N_ROUNDS,
+                    help=f"Total training rounds. Default {N_ROUNDS}.")
+    ap.add_argument("--eval-every", type=int, default=None,
+                    help="If set, overrides EVAL_ROUNDS with [eval_every, 2*eval_every, ..., rounds].")
     args = ap.parse_args()
 
-    print(f"Device: {DEVICE}")
-    print("Loading training data...")
-    X_train, train_labels = load_data(f"{DATA_DIR}/train.txt")
-    print("Loading test data...")
-    X_test, test_labels = load_data(f"{DATA_DIR}/test.txt")
+    hidden = args.hidden
+    n_rounds = args.rounds
+    eval_rounds = (
+        list(range(args.eval_every, n_rounds + 1, args.eval_every))
+        if args.eval_every else EVAL_ROUNDS
+    )
+    print(f"Config: hidden={hidden}  rounds={n_rounds}  eval_rounds={eval_rounds}  batch_size={BATCH_SIZE}")
 
-    n_real = X_train.shape[0]
-    for p in args.synthetic_pt:
-        print(f"Merging synthetic bundle: {p}")
-        X_syn, labels_syn = load_synthetic(p)
-        print(f"  +{X_syn.shape[0]} rows  nnz={X_syn.nnz}  "
-              f"distinct labels={len({l[0] for l in labels_syn})}")
-        X_train = sparse_vstack([X_train, X_syn]).tocsr()
-        train_labels.extend(labels_syn)
-    if args.synthetic_pt:
-        print(f"Training-set size: {n_real} real + {X_train.shape[0] - n_real} synthetic "
-              f"= {X_train.shape[0]} rows")
+    print(f"Device: {DEVICE}")
+    if args.features_pt:
+        if args.synthetic_pt:
+            raise SystemExit("--features-pt and --synthetic-pt are incompatible for now.")
+        print(f"Loading dense features from {args.features_pt} ...")
+        bundle = torch.load(args.features_pt, weights_only=False)
+        X_train = bundle["train_feats"]    # (N_train, D) fp16 tensor
+        train_labels = bundle["train_labels"]
+        X_test  = bundle["test_feats"]
+        test_labels = bundle["test_labels"]
+        input_dim = int(bundle["dim"])
+        print(f"  train: {tuple(X_train.shape)}  test: {tuple(X_test.shape)}  "
+              f"model={bundle.get('model')}  pooling={bundle.get('pooling')}")
+        print(f"  D={input_dim}  prompt_template:\n{bundle.get('prompt_template')}\n")
+    else:
+        print("Loading training data...")
+        X_train, train_labels = load_data(f"{DATA_DIR}/train.txt")
+        print("Loading test data...")
+        X_test, test_labels = load_data(f"{DATA_DIR}/test.txt")
+        input_dim = N_FEATURES
+
+        n_real = X_train.shape[0]
+        for p in args.synthetic_pt:
+            print(f"Merging synthetic bundle: {p}")
+            X_syn, labels_syn = load_synthetic(p)
+            print(f"  +{X_syn.shape[0]} rows  nnz={X_syn.nnz}  "
+                  f"distinct labels={len({l[0] for l in labels_syn})}")
+            X_train = sparse_vstack([X_train, X_syn]).tocsr()
+            train_labels.extend(labels_syn)
+        if args.synthetic_pt:
+            print(f"Training-set size: {n_real} real + {X_train.shape[0] - n_real} synthetic "
+                  f"= {X_train.shape[0]} rows")
 
     # Count training label frequencies (includes synthetic)
     train_label_freq = Counter()
@@ -161,26 +201,27 @@ def main():
         for l in labels:
             train_label_freq[l] += 1
 
-    model = XMLFC().to(DEVICE)
+    model = XMLFC(hidden=hidden, input_dim=input_dim).to(DEVICE)
     criterion = nn.CrossEntropyLoss()
 
-    # Adam with warmup: 1e-5 -> 1e-3 over 200 rounds
+    # Adam with warmup: 1e-5 -> 1e-3 over min(200, rounds//3) rounds
+    warmup_rounds = min(200, max(1, n_rounds // 3))
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-5)
 
     def lr_lambda(epoch):
-        if epoch < 200:
-            return 1.0 + (99.0 * epoch / 200)
+        if epoch < warmup_rounds:
+            return 1.0 + (99.0 * epoch / warmup_rounds)
         return 100.0
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
 
     results = []
     final_label_correct = None
 
-    print(f"\nTraining for {N_ROUNDS} rounds, batch_size={BATCH_SIZE}")
-    print(f"Eval at rounds: {EVAL_ROUNDS}\n")
+    print(f"\nTraining for {n_rounds} rounds, batch_size={BATCH_SIZE}, warmup={warmup_rounds} rounds")
+    print(f"Eval at rounds: {eval_rounds}\n")
 
     model.train()
-    for epoch in range(1, N_ROUNDS + 1):
+    for epoch in range(1, n_rounds + 1):
         t0 = time.time()
         total_loss = 0
         n_batches = 0
@@ -212,12 +253,12 @@ def main():
         lr_now = optimizer.param_groups[0]['lr']
         print(f"Round {epoch:4d} | loss={avg_loss:.4f} | lr={lr_now:.6f} | {elapsed:.1f}s")
 
-        if epoch in EVAL_ROUNDS:
+        if epoch in eval_rounds:
             print(f"  Evaluating...")
             p1, p5, label_correct = evaluate(model, X_test, test_labels)
             print(f"  >>> pass@1={p1:.2f}%  pass@5={p5:.2f}%")
             results.append((epoch, p1, p5))
-            if epoch == N_ROUNDS:
+            if epoch == n_rounds:
                 final_label_correct = label_correct
 
     # ─── Summary ───

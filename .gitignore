@@ -6,6 +6,7 @@ __pycache__/
 *.pid
 *.log
 gen.log.*
+train.log.*
 
 # Derived / in-progress data
 idf.npy

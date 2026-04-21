@@ -1,0 +1,9 @@
+{
+  "model": "Qwen/Qwen3.5-9B",
+  "n_labels": 131073,
+  "n_test": 134835,
+  "pass_at_1": 0.36934030481699853,
+  "pass_at_5": 1.109504208847851,
+  "embed_char_limit": 1500,
+  "max_model_len": 2048
+}
