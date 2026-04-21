@@ -36,7 +36,10 @@ import json
 import os
 import time
 
+import dataset_config
+
 # Import everything stable from the reference variant.
+import gen_synthetic
 from gen_synthetic import (
     NEIGHBORHOOD_CAP,
     load_resources, pick_rare_label, collect_neighborhood,
@@ -84,6 +87,7 @@ def batch_chat(llm, tokenizer, prompts, max_tokens_per_prompt):
 
 def build_args():
     ap = argparse.ArgumentParser()
+    dataset_config.add_argument(ap)
     # --- CLI matches gen_synthetic.py so invocations are interchangeable ---
     ap.add_argument("--label-id", type=int, default=None)
     ap.add_argument("--label-ids", type=str, default=None)
@@ -207,6 +211,10 @@ def main():
         )
 
     args = build_args()
+
+    if args.dataset:
+        cfg = gen_synthetic._apply_dataset(args.dataset)
+        print(f"Dataset: {cfg['display_name']}")
 
     print("Loading resources...")
     t0 = time.time()

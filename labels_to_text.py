@@ -1,15 +1,24 @@
 """Convert label IDs in train/test to label title strings using lbl.json.gz."""
 
+import argparse
 import gzip
 import json
 
-DATA_DIR = "data/LF-AmazonTitles-131K"
-BOW_DIR = f"{DATA_DIR}/bow"
+import dataset_config
+
+ap = argparse.ArgumentParser()
+dataset_config.add_argument(ap)
+args = ap.parse_args()
+cfg = dataset_config.get(args.dataset)
+
+DATA_DIR = cfg['data_dir']
+BOW_DIR = DATA_DIR / 'bow'
 
 # Load label titles from lbl.json.gz (one JSON object per line)
+print(f"Dataset: {cfg['display_name']}")
 print("Loading label titles...")
 label_titles = []
-with gzip.open(f"{DATA_DIR}/raw/lbl.json.gz", 'rt') as f:
+with gzip.open(DATA_DIR / 'raw' / 'lbl.json.gz', 'rt') as f:
     for line in f:
         obj = json.loads(line)
         label_titles.append(obj['title'])
@@ -42,13 +51,13 @@ def convert(split_name, input_file, output_file, preview_file, n_preview=20):
 
 
 convert("train",
-        f"{BOW_DIR}/train.txt",
-        f"{DATA_DIR}/train_labels.txt",
-        f"{DATA_DIR}/train_labels_preview.txt")
+        BOW_DIR / 'train.txt',
+        DATA_DIR / 'train_labels.txt',
+        DATA_DIR / 'train_labels_preview.txt')
 
 convert("test",
-        f"{BOW_DIR}/test.txt",
-        f"{DATA_DIR}/test_labels.txt",
-        f"{DATA_DIR}/test_labels_preview.txt")
+        BOW_DIR / 'test.txt',
+        DATA_DIR / 'test_labels.txt',
+        DATA_DIR / 'test_labels_preview.txt')
 
 print("\nDone!")

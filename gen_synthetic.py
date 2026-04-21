@@ -22,12 +22,30 @@ from pathlib import Path
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-DATA = Path("data/LF-AmazonTitles-131K")
+import dataset_config
+
+# Dataset-dependent paths — initialized from the default dataset at import time.
+# main() (or gen_synthetic_vllm.main) overrides via _apply_dataset().
+_default_cfg = dataset_config.get()
+DATA = _default_cfg['data_dir']
 VOCAB_FILE = DATA / "bow" / "Xf.txt"
 TRN_FILE = DATA / "raw" / "trn.json.gz"
 LBL_FILE = DATA / "raw" / "lbl.json.gz"
+
 DEFAULT_MODEL_ID = "Qwen/Qwen3.5-9B"
 NEIGHBORHOOD_CAP = 15
+
+
+def _apply_dataset(name):
+    """Switch module-level paths to a named dataset. Called from main() or from
+    gen_synthetic_vllm.main() before load_resources() runs."""
+    global DATA, VOCAB_FILE, TRN_FILE, LBL_FILE
+    cfg = dataset_config.get(name)
+    DATA = cfg['data_dir']
+    VOCAB_FILE = DATA / "bow" / "Xf.txt"
+    TRN_FILE = DATA / "raw" / "trn.json.gz"
+    LBL_FILE = DATA / "raw" / "lbl.json.gz"
+    return cfg
 
 
 def load_resources():
@@ -298,6 +316,7 @@ def chat(model, tokenizer, prompt, max_new=600):
 
 def main():
     ap = argparse.ArgumentParser()
+    dataset_config.add_argument(ap)
     ap.add_argument("--label-id", type=int, default=None,
                     help="Target label ID; default = first rare label with freq=target-freq")
     ap.add_argument("--label-ids", type=str, default=None,
@@ -323,6 +342,9 @@ def main():
 
     import os, time
 
+    if args.dataset:
+        cfg = _apply_dataset(args.dataset)
+        print(f"Dataset: {cfg['display_name']}")
     print("Loading resources...")
     t_res_0 = time.time()
     vocab, label_titles, freq, label_to_samples = load_resources()

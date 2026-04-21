@@ -1,14 +1,21 @@
 """Convert BoW features to token strings using the vocabulary (Xf.txt)."""
 
-import sys
+import argparse
+import dataset_config
 
-DATA_DIR = "data/LF-AmazonTitles-131K/bow"
-OUTPUT_DIR = "data/LF-AmazonTitles-131K"
+ap = argparse.ArgumentParser()
+dataset_config.add_argument(ap)
+args = ap.parse_args()
+cfg = dataset_config.get(args.dataset)
+
+DATA_DIR = cfg['data_dir'] / 'bow'
+OUTPUT_DIR = cfg['data_dir']
 
 # Load vocabulary: line i = token for feature ID i
+print(f"Dataset: {cfg['display_name']}")
 print("Loading vocabulary...")
 vocab = []
-with open(f"{DATA_DIR}/Xf.txt", 'r') as f:
+with open(DATA_DIR / 'Xf.txt') as f:
     for line in f:
         vocab.append(line.strip())
 print(f"Vocabulary size: {len(vocab)}")
@@ -50,13 +57,13 @@ def convert(split_name, input_file, output_file, preview_file, n_preview=20):
 
 
 convert("train",
-        f"{DATA_DIR}/train.txt",
-        f"{OUTPUT_DIR}/train_tokens.txt",
-        f"{OUTPUT_DIR}/train_tokens_preview.txt")
+        DATA_DIR / 'train.txt',
+        OUTPUT_DIR / 'train_tokens.txt',
+        OUTPUT_DIR / 'train_tokens_preview.txt')
 
 convert("test",
-        f"{DATA_DIR}/test.txt",
-        f"{OUTPUT_DIR}/test_tokens.txt",
-        f"{OUTPUT_DIR}/test_tokens_preview.txt")
+        DATA_DIR / 'test.txt',
+        OUTPUT_DIR / 'test_tokens.txt',
+        OUTPUT_DIR / 'test_tokens_preview.txt')
 
 print("\nDone!")

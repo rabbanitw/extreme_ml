@@ -1,8 +1,8 @@
 """
 1-hidden-layer FC neural network for extreme multi-label classification
-on LF-AmazonTitles-131K (BoW features).
+on a BoW extreme-classification dataset (LF-AmazonTitles-131K or EURLex-4.3K).
 
-Architecture: input(40000) -> hidden(128) -> output(131073) + softmax
+Architecture: input(N_FEATURES) -> hidden(HIDDEN) -> output(N_LABELS) + softmax
 Reference: Yen et al., 2018
 """
 
@@ -17,13 +17,22 @@ import gzip
 import json
 import sys
 
+import dataset_config
+
 # Force unbuffered output
 sys.stdout = open(sys.stdout.fileno(), mode='w', buffering=1)
 
 # ─── Config ───
-DATA_DIR = "data/LF-AmazonTitles-131K/bow"
-N_FEATURES = 40000
-N_LABELS = 131073
+# Dataset-dependent values (DATA_DIR, N_FEATURES, N_LABELS, DATASET_ROOT) are
+# initialized from the default dataset at import time; main() overrides them
+# after parsing --dataset. Model/training hyperparameters stay constant across
+# datasets here (tweak if needed for a specific corpus).
+_default_cfg = dataset_config.get()
+DATASET_ROOT = _default_cfg['data_dir']
+DATA_DIR = DATASET_ROOT / 'bow'
+N_FEATURES = _default_cfg['n_features']
+N_LABELS = _default_cfg['n_labels']
+
 HIDDEN = 256
 BATCH_SIZE = 256
 N_ROUNDS = 600
@@ -131,17 +140,28 @@ def evaluate(model, X_test, label_lists):
 # ─── Main ───
 def main():
     ap = argparse.ArgumentParser()
+    dataset_config.add_argument(ap)
     ap.add_argument("--synthetic-pt", action="append", default=[],
                     help="Path to synthetic .pt bundle from text_to_bow.py --from-jsonl. "
                          "Repeatable. Rows are appended to the training set; each row gets "
                          "a single-label target from meta[i]['label_id'].")
     args = ap.parse_args()
 
+    if args.dataset:
+        global DATASET_ROOT, DATA_DIR, N_FEATURES, N_LABELS
+        cfg = dataset_config.get(args.dataset)
+        DATASET_ROOT = cfg['data_dir']
+        DATA_DIR = DATASET_ROOT / 'bow'
+        N_FEATURES = cfg['n_features']
+        N_LABELS = cfg['n_labels']
+        print(f"Dataset: {cfg['display_name']}  "
+              f"(N_FEATURES={N_FEATURES}, N_LABELS={N_LABELS})")
+
     print(f"Device: {DEVICE}")
     print("Loading training data...")
-    X_train, train_labels = load_data(f"{DATA_DIR}/train.txt")
+    X_train, train_labels = load_data(DATA_DIR / 'train.txt')
     print("Loading test data...")
-    X_test, test_labels = load_data(f"{DATA_DIR}/test.txt")
+    X_test, test_labels = load_data(DATA_DIR / 'test.txt')
 
     n_real = X_train.shape[0]
     for p in args.synthetic_pt:
@@ -238,7 +258,7 @@ def main():
         bottom20 = sorted_labels[:20]
 
         label_titles = []
-        with gzip.open("data/LF-AmazonTitles-131K/raw/lbl.json.gz", 'rt') as f:
+        with gzip.open(DATASET_ROOT / 'raw' / 'lbl.json.gz', 'rt') as f:
             for line in f:
                 obj = json.loads(line)
                 label_titles.append(obj['title'])

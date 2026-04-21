@@ -29,12 +29,29 @@ from tokenizers.models import WordPiece
 from tokenizers.normalizers import BertNormalizer
 from tokenizers.pre_tokenizers import BertPreTokenizer
 
-DATA = Path("data/LF-AmazonTitles-131K/bow")
-VOCAB = DATA / "Xf.txt"
-TRAIN = DATA / "train.txt"
-N_FEATURES = 40000
-N_LABELS = 131073
+import dataset_config
+
+# Dataset-dependent paths + dims — initialized from the default dataset at import
+# time; main() overrides them after parsing --dataset.
+_default_cfg = dataset_config.get()
+DATA = _default_cfg['data_dir'] / 'bow'
+VOCAB = DATA / 'Xf.txt'
+TRAIN = DATA / 'train.txt'
+N_FEATURES = _default_cfg['n_features']
+N_LABELS = _default_cfg['n_labels']
 IDF_CACHE_DEFAULT = "idf.npy"
+
+
+def _apply_dataset(name):
+    """Switch module-level paths + dims to a named dataset."""
+    global DATA, VOCAB, TRAIN, N_FEATURES, N_LABELS
+    cfg = dataset_config.get(name)
+    DATA = cfg['data_dir'] / 'bow'
+    VOCAB = DATA / 'Xf.txt'
+    TRAIN = DATA / 'train.txt'
+    N_FEATURES = cfg['n_features']
+    N_LABELS = cfg['n_labels']
+    return cfg
 
 
 def load_tokenizer() -> Tokenizer:
@@ -198,6 +215,7 @@ def encode_jsonl(args):
 
 def main():
     ap = argparse.ArgumentParser()
+    dataset_config.add_argument(ap)
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--text", type=str, help="Raw text (title + content concatenated)")
     src.add_argument("--in-file", type=str, help="Read text from file")
@@ -211,6 +229,11 @@ def main():
                     help="Sublinear (1 + log(tf)) tf-scaling to match training distribution. "
                          "Use --no-dist-match for linear tf*idf.")
     args = ap.parse_args()
+
+    if args.dataset:
+        cfg = _apply_dataset(args.dataset)
+        print(f"Dataset: {cfg['display_name']}  "
+              f"(N_FEATURES={N_FEATURES}, N_LABELS={N_LABELS})")
 
     if args.from_jsonl:
         encode_jsonl(args)
