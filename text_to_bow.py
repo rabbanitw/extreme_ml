@@ -224,7 +224,9 @@ def main():
                           "row with parse_ok=true. Produces a stacked (N, 40000) sparse tensor and metadata.")
     ap.add_argument("--out", type=str, default="synthetic_bow.pt",
                     help="Output .pt file (torch sparse COO tensor of shape (1, 40000))")
-    ap.add_argument("--idf-cache", type=str, default=IDF_CACHE_DEFAULT)
+    ap.add_argument("--idf-cache", type=str, default=None,
+                    help="Path to cached IDF numpy array. Default: idf_<dataset>.npy "
+                         "(dataset-specific to avoid loading an incompatible vocab).")
     ap.add_argument("--dist-match", action=argparse.BooleanOptionalAction, default=True,
                     help="Sublinear (1 + log(tf)) tf-scaling to match training distribution. "
                          "Use --no-dist-match for linear tf*idf.")
@@ -234,6 +236,9 @@ def main():
         cfg = _apply_dataset(args.dataset)
         print(f"Dataset: {cfg['display_name']}  "
               f"(N_FEATURES={N_FEATURES}, N_LABELS={N_LABELS})")
+    if args.idf_cache is None:
+        ds_tag = args.dataset or dataset_config.DEFAULT
+        args.idf_cache = f"idf_{ds_tag}.npy"
 
     if args.from_jsonl:
         encode_jsonl(args)

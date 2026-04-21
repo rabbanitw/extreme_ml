@@ -33,10 +33,10 @@ DATA_DIR = DATASET_ROOT / 'bow'
 N_FEATURES = _default_cfg['n_features']
 N_LABELS = _default_cfg['n_labels']
 
-HIDDEN = 256
+HIDDEN = 256                                # overridable via --hidden
 BATCH_SIZE = 256
-N_ROUNDS = 600
-EVAL_ROUNDS = [10, 50, 100, 200, 400, 600]
+N_ROUNDS = 600                              # overridable via --rounds
+EVAL_ROUNDS = [10, 50, 100, 200, 400, 600]  # overridable via --eval-every (regular grid)
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -139,16 +139,35 @@ def evaluate(model, X_test, label_lists):
 
 # ─── Main ───
 def main():
+    global HIDDEN, N_ROUNDS, EVAL_ROUNDS, DATASET_ROOT, DATA_DIR, N_FEATURES, N_LABELS
     ap = argparse.ArgumentParser()
     dataset_config.add_argument(ap)
     ap.add_argument("--synthetic-pt", action="append", default=[],
                     help="Path to synthetic .pt bundle from text_to_bow.py --from-jsonl. "
                          "Repeatable. Rows are appended to the training set; each row gets "
                          "a single-label target from meta[i]['label_id'].")
+    ap.add_argument("--hidden", type=int, default=HIDDEN,
+                    help=f"Hidden-layer size (default {HIDDEN}).")
+    ap.add_argument("--rounds", type=int, default=N_ROUNDS,
+                    help=f"Number of training rounds / epochs (default {N_ROUNDS}).")
+    ap.add_argument("--eval-every", type=int, default=None,
+                    help="Eval every N rounds. If set, overrides EVAL_ROUNDS to a regular "
+                         "grid [eval_every, 2*eval_every, ..., rounds].")
+    ap.add_argument("--peak-lr", type=float, default=1e-3,
+                    help="Peak Adam LR reached at end of linear warmup (default 1e-3). "
+                         "Warmup starts at 1e-5 base and ramps over N_ROUNDS//2 epochs.")
+    ap.add_argument("--weight-decay", type=float, default=0.0,
+                    help="AdamW weight-decay coefficient (default 0.0 = plain Adam behavior).")
     args = ap.parse_args()
 
+    HIDDEN = args.hidden
+    N_ROUNDS = args.rounds
+    if args.eval_every:
+        EVAL_ROUNDS = list(range(args.eval_every, N_ROUNDS + 1, args.eval_every))
+    else:
+        EVAL_ROUNDS = [e for e in EVAL_ROUNDS if e <= N_ROUNDS]
+
     if args.dataset:
-        global DATASET_ROOT, DATA_DIR, N_FEATURES, N_LABELS
         cfg = dataset_config.get(args.dataset)
         DATASET_ROOT = cfg['data_dir']
         DATA_DIR = DATASET_ROOT / 'bow'
@@ -156,6 +175,7 @@ def main():
         N_LABELS = cfg['n_labels']
         print(f"Dataset: {cfg['display_name']}  "
               f"(N_FEATURES={N_FEATURES}, N_LABELS={N_LABELS})")
+    print(f"Config: HIDDEN={HIDDEN}  N_ROUNDS={N_ROUNDS}  EVAL_ROUNDS={EVAL_ROUNDS}")
 
     print(f"Device: {DEVICE}")
     print("Loading training data...")
@@ -184,13 +204,19 @@ def main():
     model = XMLFC().to(DEVICE)
     criterion = nn.CrossEntropyLoss()
 
-    # Adam with warmup: 1e-5 -> 1e-3 over 200 rounds
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-5)
+    # AdamW with linear warmup: BASE_LR -> peak_lr over first half of training, plateau after.
+    BASE_LR = 1e-5
+    peak_mult = args.peak_lr / BASE_LR
+    optimizer = torch.optim.AdamW(model.parameters(), lr=BASE_LR,
+                                  weight_decay=args.weight_decay)
+    warmup = max(1, N_ROUNDS // 2)
+    print(f"LR schedule: warmup {BASE_LR:.0e} -> {args.peak_lr:.0e} over {warmup} rounds, then plateau; "
+          f"weight_decay={args.weight_decay:.0e}")
 
     def lr_lambda(epoch):
-        if epoch < 200:
-            return 1.0 + (99.0 * epoch / 200)
-        return 100.0
+        if epoch < warmup:
+            return 1.0 + ((peak_mult - 1.0) * epoch / warmup)
+        return peak_mult
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
 
     results = []

@@ -14,10 +14,19 @@ CONTENT blocks, numbered plan lines) so parse_plan + parse_samples are shared.
 """
 
 
-def _format_existing(existing, label_titles, max_content_chars=700):
-    """Render existing samples with aggressive content truncation (legal docs are long)."""
+EXISTING_CAP = 8        # hard cap on existing samples shown to the LM
+MAX_CONTENT_CHARS = 400 # per-sample content truncation (legal docs are long)
+
+
+def _format_existing(existing, label_titles, max_content_chars=MAX_CONTENT_CHARS, cap=EXISTING_CAP):
+    """Render existing samples for the LM, capped in both count and per-sample length.
+
+    High-freq EUROVOC concepts can have hundreds of training docs; without a
+    cap the prompt easily exceeds the 8,192-token max_model_len. 8 samples
+    with 400-char content blocks lands the total prompt comfortably under 2K
+    tokens (plus the neighborhood and instructions)."""
     blocks = []
-    for i, s in enumerate(existing, 1):
+    for i, s in enumerate(existing[:cap], 1):
         content = (s.get('content') or '').replace('\t', ' ').replace('\n', ' ')
         if len(content) > max_content_chars:
             content = content[:max_content_chars] + " [truncated]"
@@ -28,6 +37,8 @@ def _format_existing(existing, label_titles, max_content_chars=700):
             f"Title: {s['title']}\n"
             f"Content: {content}{other_str}"
         )
+    if len(existing) > cap:
+        blocks.append(f"(+{len(existing) - cap} more existing documents omitted for brevity)")
     return "\n\n".join(blocks)
 
 
@@ -42,12 +53,14 @@ def _format_neighborhood(neighborhood):
 
 def build_plan_prompt(label_title, existing, neighborhood, label_titles, n_categories):
     exist_lines = []
-    for i, s in enumerate(existing, 1):
+    for i, s in enumerate(existing[:EXISTING_CAP], 1):
         others = [label_titles[l] for l in s['other_labels']][:4]
         exist_lines.append(
             f"{i}. {s['title']}"
             + (f"\n   Other EUROVOC concepts: {others}" if others else "")
         )
+    if len(existing) > EXISTING_CAP:
+        exist_lines.append(f"(+{len(existing) - EXISTING_CAP} more omitted)")
     existing_str = "\n".join(exist_lines)
     nb_str = _format_neighborhood(neighborhood)
 
